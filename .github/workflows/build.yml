@@ -3,6 +3,8 @@ name: Build OphiStreamer APK
 on:
   push:
     branches: [moonlight-noir]
+  pull_request:
+    branches: [moonlight-noir]
   workflow_dispatch:
 
 permissions:
@@ -66,6 +68,7 @@ jobs:
       # Fixed download link for the phone:
       # https://github.com/Ophimacus/OphiStreamer-Android/releases/download/latest/OphiStreamer-arm64.apk
       - name: Publish to "latest" release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/moonlight-noir'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

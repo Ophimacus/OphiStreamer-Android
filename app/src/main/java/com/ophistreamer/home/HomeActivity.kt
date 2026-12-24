@@ -126,6 +126,8 @@ class HomeActivity : ComponentActivity() {
     }
 
     private var quickOpen by mutableStateOf(false)
+    private var guideOpen by mutableStateOf(false)
+    private var tourStep by mutableStateOf<TourStep?>(null)
     private var refreshKey by mutableIntStateOf(0)
     private var startStatus by mutableStateOf<StartStatus?>(null)
     private val starter by lazy { StreamStarter(this) }
@@ -139,8 +141,21 @@ class HomeActivity : ComponentActivity() {
                 HomeScreen(
                     refreshKey = refreshKey,
                     quickOpen = quickOpen,
+                    guideOpen = guideOpen,
+                    tourStep = tourStep,
                     startStatus = startStatus,
                     onToggleQuick = { quickOpen = !quickOpen },
+                    onOpenGuide = { quickOpen = false; guideOpen = true },
+                    onCloseGuide = { guideOpen = false },
+                    onStartTour = { startHomeTour() },
+                    onTourNext = { advanceTour() },
+                    onTourBack = { stepBackTour() },
+                    onTourSkip = { finishTour() },
+                    onOpenSetup = {
+                        quickOpen = false
+                        guideOpen = false
+                        startActivity(Intent(this, OnboardingActivity::class.java).putExtra(OnboardingActivity.EXTRA_REPLAY, true))
+                    },
                     onPlay = { pcUuid, game -> play(pcUuid, game) },
                 )
             }
@@ -151,6 +166,36 @@ class HomeActivity : ComponentActivity() {
             startActivity(Intent(this, OnboardingActivity::class.java))
         }
         registerReceiver(screenOnReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_ON))
+    }
+
+    private fun startHomeTour() {
+        guideOpen = false
+        quickOpen = false
+        tourStep = TourStep.STATUS_BAR
+    }
+
+    private fun advanceTour() {
+        val current = tourStep ?: return
+        val next = TourStep.next(current)
+        if (next == null) {
+            finishTour()
+        } else {
+            tourStep = next
+            quickOpen = next.opensQuickMenu
+        }
+    }
+
+    private fun stepBackTour() {
+        val current = tourStep ?: return
+        val prev = TourStep.prev(current) ?: return
+        tourStep = prev
+        quickOpen = prev.opensQuickMenu
+    }
+
+    private fun finishTour() {
+        HomeTourPrefs.markTourDone(this)
+        tourStep = null
+        quickOpen = false
     }
 
     // The button press that wakes the phone shouldn't also press Play.
@@ -173,6 +218,9 @@ class HomeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshKey++
+        if (tourStep == null && !guideOpen && !intent.getBooleanExtra(EXTRA_AUTOPLAY, false) && HomeTourPrefs.shouldAutoStart(this)) {
+            startHomeTour()
+        }
     }
 
     override fun onStop() {
@@ -186,10 +234,14 @@ class HomeActivity : ComponentActivity() {
         if (fromPad && android.os.SystemClock.elapsedRealtime() - screenOnAt < 1500) return true
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> { quickOpen = !quickOpen; return true }
-                KeyEvent.KEYCODE_BUTTON_Y -> { startActivity(Intent(this, LinkCheckActivity::class.java)); return true }
-                KeyEvent.KEYCODE_BUTTON_X -> { startActivity(Intent(this, PcView::class.java)); return true }
-                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> if (quickOpen) { quickOpen = false; return true }
+                KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> when {
+                    tourStep != null -> { finishTour(); return true }
+                    guideOpen -> { guideOpen = false; return true }
+                    quickOpen -> { quickOpen = false; return true }
+                }
+                KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> if (tourStep == null && !guideOpen) { quickOpen = !quickOpen; return true }
+                KeyEvent.KEYCODE_BUTTON_Y -> if (tourStep == null && !guideOpen) { startActivity(Intent(this, LinkCheckActivity::class.java)); return true }
+                KeyEvent.KEYCODE_BUTTON_X -> if (tourStep == null && !guideOpen) { startActivity(Intent(this, PcView::class.java)); return true }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -199,8 +251,17 @@ class HomeActivity : ComponentActivity() {
 private fun HomeScreen(
     refreshKey: Int,
     quickOpen: Boolean,
+    guideOpen: Boolean,
+    tourStep: TourStep?,
     startStatus: StartStatus?,
     onToggleQuick: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onCloseGuide: () -> Unit,
+    onStartTour: () -> Unit,
+    onTourNext: () -> Unit,
+    onTourBack: () -> Unit,
+    onTourSkip: () -> Unit,
+    onOpenSetup: () -> Unit,
     onPlay: (String, RecentGame?) -> Unit,
 ) {
     val context = LocalContext.current
@@ -217,6 +278,7 @@ private fun HomeScreen(
     var repairMsg by remember { mutableStateOf<String?>(null) }
     var repairing by remember { mutableStateOf(false) }
     val playFocus = remember { FocusRequester() }
+    val tourBounds = remember { androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
     var liveAddress by remember(pc?.uuid) { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
@@ -262,12 +324,12 @@ private fun HomeScreen(
         }
     }
     LaunchedEffect(pc?.uuid) { runCatching { playFocus.requestFocus() } }
-    // Closing the Quick menu removes the focused item; put the controller back on Play.
-    LaunchedEffect(quickOpen) { if (!quickOpen) runCatching { playFocus.requestFocus() } }
+    // Closing the Quick menu, tour or guide removes the focused item; put the controller back on Play.
+    LaunchedEffect(quickOpen, guideOpen, tourStep) { if (!quickOpen && !guideOpen && tourStep == null) runCatching { playFocus.requestFocus() } }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(Modifier.fillMaxSize()) {
-            TopBar(context, refreshKey)
+            Box(Modifier.tourTarget(TourTargets.TOP_BAR, tourBounds)) { TopBar(context, refreshKey) }
             val newNetwork = remember(refreshKey) { pc != null && OnboardingActivity.isDone(context) && Recents.needsCheck(context) }
             if (newNetwork) {
                 Row(
@@ -290,19 +352,21 @@ private fun HomeScreen(
                 val wide = maxWidth > 600.dp
                 if (wide) {
                     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Hero(pc, pcRecents.firstOrNull(), latency, probed, startStatus, pcApp, repairMsg, repairing, onRepair, playFocus, onPlay, Modifier.weight(1.3f).fillMaxHeight())
-                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                        Hero(pc, pcRecents.firstOrNull(), latency, probed, startStatus, pcApp, repairMsg, repairing, onRepair, playFocus, onPlay, Modifier.weight(1.3f).fillMaxHeight().tourTarget(TourTargets.HERO, tourBounds))
+                        Column(Modifier.weight(1f).fillMaxHeight().tourTarget(TourTargets.SHELF, tourBounds)) {
                             Shelf(pc, pcRecents, onPlay)
                         }
                     }
                 } else {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Hero(pc, pcRecents.firstOrNull(), latency, probed, startStatus, pcApp, repairMsg, repairing, onRepair, playFocus, onPlay, Modifier.fillMaxWidth().height(280.dp))
-                        Shelf(pc, pcRecents, onPlay)
+                        Hero(pc, pcRecents.firstOrNull(), latency, probed, startStatus, pcApp, repairMsg, repairing, onRepair, playFocus, onPlay, Modifier.fillMaxWidth().height(280.dp).tourTarget(TourTargets.HERO, tourBounds))
+                        Column(Modifier.fillMaxWidth().tourTarget(TourTargets.SHELF, tourBounds)) {
+                            Shelf(pc, pcRecents, onPlay)
+                        }
                     }
                 }
             }
-            HintBar(onToggleQuick)
+            Box(Modifier.tourTarget(TourTargets.HINTS, tourBounds)) { HintBar(onToggleQuick, onOpenGuide) }
         }
 
         AnimatedVisibility(visible = quickOpen, enter = fadeIn(), exit = fadeOut()) {
@@ -312,9 +376,31 @@ private fun HomeScreen(
             visible = quickOpen,
             enter = slideInHorizontally { it },
             exit = slideOutHorizontally { it },
-            modifier = Modifier.align(Alignment.CenterEnd),
+            modifier = Modifier.align(Alignment.CenterEnd).tourTarget(TourTargets.QUICK_MENU, tourBounds),
         ) {
-            QuickMenu(onClose = onToggleQuick)
+            QuickMenu(onClose = onToggleQuick, onOpenGuide = onOpenGuide, onStartTour = onStartTour, onOpenSetup = onOpenSetup)
+        }
+
+        if (tourStep != null) {
+            HomeTourOverlay(
+                step = tourStep,
+                bounds = tourBounds,
+                onNext = onTourNext,
+                onBack = onTourBack,
+                onSkip = onTourSkip,
+            )
+        }
+
+        if (guideOpen) {
+            ProductGuideSheet(
+                onClose = onCloseGuide,
+                onReplayTour = onStartTour,
+                onReplaySetup = onOpenSetup,
+                onOpenConnection = {
+                    onCloseGuide()
+                    context.startActivity(Intent(context, LinkCheckActivity::class.java).putExtra(LinkCheckActivity.EXTRA_AUTOSTART, true))
+                },
+            )
         }
     }
 }
@@ -518,7 +604,7 @@ private fun Capsule(context: Context, game: RecentGame, favorite: Boolean, onCli
 }
 
 @Composable
-private fun HintBar(onToggleQuick: () -> Unit) {
+private fun HintBar(onToggleQuick: () -> Unit, onOpenGuide: () -> Unit) {
     val context = LocalContext.current
     Row(
         Modifier
@@ -532,6 +618,7 @@ private fun HintBar(onToggleQuick: () -> Unit) {
         Hint("Y", "Connection") { context.startActivity(Intent(context, LinkCheckActivity::class.java)) }
         Hint("X", "All PCs") { context.startActivity(Intent(context, PcView::class.java)) }
         Spacer(Modifier.weight(1f))
+        Hint("?", "Guide", onClick = onOpenGuide)
         Hint("☰", "Quick menu", onClick = onToggleQuick)
     }
 }
@@ -551,7 +638,12 @@ private fun Hint(button: String, label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun QuickMenu(onClose: () -> Unit) {
+private fun QuickMenu(
+    onClose: () -> Unit,
+    onOpenGuide: () -> Unit,
+    onStartTour: () -> Unit,
+    onOpenSetup: () -> Unit,
+) {
     val context = LocalContext.current
     val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
     val screen = remember { DeviceProbe.screen(context) }
@@ -596,7 +688,7 @@ private fun QuickMenu(onClose: () -> Unit) {
             when (tab) {
                 0 -> StreamTab(prefs, screen)
                 1 -> ControlsTab(prefs)
-                else -> AppTab(prefs)
+                else -> AppTab(prefs, onOpenGuide, onStartTour, onOpenSetup)
             }
         }
 
@@ -741,7 +833,12 @@ private fun ControlsTab(prefs: android.content.SharedPreferences) {
 }
 
 @Composable
-private fun AppTab(prefs: android.content.SharedPreferences) {
+private fun AppTab(
+    prefs: android.content.SharedPreferences,
+    onOpenGuide: () -> Unit,
+    onStartTour: () -> Unit,
+    onOpenSetup: () -> Unit,
+) {
     val context = LocalContext.current
     var autoResume by remember { mutableStateOf(AutoResume.isEnabled(context)) }
     var openOnPad by remember { mutableStateOf(prefs.getBoolean(ControllerAttachActivity.PREF_ENABLED, true)) }
@@ -772,6 +869,13 @@ private fun AppTab(prefs: android.content.SharedPreferences) {
             openOnPad = it
             prefs.edit().putBoolean(ControllerAttachActivity.PREF_ENABLED, it).apply()
         }
+    }
+    OphiSection("Help & guide") {
+        OphiLinkRow("Product guide", "Setup, features & fixes", onClick = onOpenGuide)
+        OphiDividerLine()
+        OphiLinkRow("Take Home tour", "Interactive walkthrough", onClick = onStartTour)
+        OphiDividerLine()
+        OphiLinkRow("Run setup wizard", "Hotspot, PC & pairing", onClick = onOpenSetup)
     }
     OphiSection("More") {
         OphiLinkRow("Check connection") { context.startActivity(Intent(context, LinkCheckActivity::class.java)) }
