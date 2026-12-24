@@ -1,12 +1,19 @@
 # OphiStreamer for Android
 
-The phone side of [OphiStreamer](https://github.com/Ophimacus/OphiStreamer): one app to connect to the PC, check the link, calibrate and stream, without opening a separate client.
+The phone side of **[OphiStreamer](https://github.com/Ophimacus/OphiStreamer)**: one app to connect to your Windows PC, check and calibrate the link, pair without typing PINs, and stream games with a controller or touch controls.
+
+- **Latest APK (arm64):** [OphiStreamer-arm64.apk](https://github.com/Ophimacus/OphiStreamer-Android/releases/download/latest/OphiStreamer-arm64.apk)
+- **Windows PC installer:** [OphiStreamerSetup.exe](https://github.com/Ophimacus/OphiStreamer/releases/download/windows-latest/OphiStreamerSetup.exe)
+- **Full Product Guide (PC + Android):** [GUIDE.md](https://github.com/Ophimacus/OphiStreamer/blob/main/GUIDE.md)
+
+## Quick Start & Built-In Tour
+
+1. **Install on your phone:** Download `OphiStreamer-arm64.apk`, allow *Install unknown apps*, and open **OphiStreamer**. It installs safely alongside Artemis/Moonlight (application ID `com.ophistreamer.app`).
+2. **Follow the 4-step live setup wizard:** Explains how OphiStreamer works, checks your **5 GHz Phone Hotspot** or **Home 5 GHz Wi-Fi**, detects your Windows PC & Apollo login automatically, and runs a 30-second connection check.
+3. **Take the automated Home tour:** Highlights each control on Home (live status bar, Play & Repair card, Recent/Favourites shelf, shortcuts, Quick menu, and in-game Player views / touch controls).
+4. **Reopen anytime (works offline):** Tap **? Guide** on the bottom bar or open **Quick menu → App → Help & guide** for the offline **Product guide**, **Take Home tour**, or **Run setup wizard**.
 
 This is a fork of **[Artemis](https://github.com/ClassicOldSong/moonlight-android)** by ClassicOldSong, which is itself based on **[Moonlight for Android](https://github.com/moonlight-stream/moonlight-android)**. Like both, it is free software under the **GNU GPL v3** (see `LICENSE.txt`); the full source of every build is in this repository.
-
-Latest APK (arm64, for most phones): https://github.com/Ophimacus/OphiStreamer-Android/releases/download/latest/OphiStreamer-arm64.apk
-
-It installs next to Artemis/Moonlight (application ID `com.ophistreamer.app`).
 
 ---
 
